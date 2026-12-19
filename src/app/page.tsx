@@ -207,9 +207,9 @@ export default function OverviewPage() {
             >
               <Icon name="clipboard" /> Start BOM demo
             </button>
-            <Link href="/implementation-plan" className="btn secondary">
+            {/* <Link href="/implementation-plan" className="btn secondary">
               Implementation roadmap
-            </Link>
+            </Link> */}
           </div>
         </div>
         <div

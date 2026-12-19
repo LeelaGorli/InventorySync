@@ -22,13 +22,13 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/projects", label: "Projects", icon: "folder" },
   { href: "/bom-matching", label: "BOM Matching", icon: "file" },
   { href: "/purchase-requests", label: "Purchase Requests", icon: "cart" },
-  { href: "/approvals-transfers", label: "Approvals & Transfers", icon: "transfer" },
+  // { href: "/approvals-transfers", label: "Approvals & Transfers", icon: "transfer" },
   { href: "/reports", label: "Reports", icon: "chart" },
   { href: "/import-items", label: "Import Items", icon: "download", section: "Resources" },
   { href: "/excel-import", label: "Excel Import", icon: "file" },
   { href: "/users-roles", label: "Users & Roles", icon: "users", section: "Access & Demo Auth" },
   { href: "/login", label: "Demo Login", icon: "login" },
-  { href: "/implementation-plan", label: "Implementation Plan", icon: "flag" }
+  // { href: "/implementation-plan", label: "Implementation Plan", icon: "flag" }
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
