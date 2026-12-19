@@ -26,7 +26,7 @@ export default function UsersRolesPage() {
   const [roleName, setRoleName] = useState("");
   const [roleKey, setRoleKey] = useState("");
   const [roleDesc, setRoleDesc] = useState("");
-  const [rolePerms, setRolePerms] = useState<string[]>(["Overview", "Item Master", "Projects"]);
+  const [rolePerms, setRolePerms] = useState<string[]>([...ALL_PERMISSIONS]);
   const [roleError, setRoleError] = useState("");
 
   const [userModalOpen, setUserModalOpen] = useState(false);

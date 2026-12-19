@@ -3,6 +3,7 @@ import { norm, todayISO } from "@/lib/format";
 import type {
   InventoryItem,
   MasterImportRow,
+  NonMovingStockItem,
   ParsedBOMRecord,
   ParsedSheet,
   ParsedWorkbookPreview
@@ -926,4 +927,135 @@ export function analyzeMasterRows(
     });
   }
   return result;
+}
+
+export interface NonMovingParseResult {
+  sheetName: string;
+  records: Omit<NonMovingStockItem, "id">[];
+  skipped: number;
+}
+
+export function parseNonMovingStock(sheets: ParsedSheet[], filename: string): NonMovingParseResult {
+  if (!sheets.length) throw Error("No readable sheets found in the uploaded file.");
+
+  const matchSheet = (sheet: ParsedSheet) => {
+    const candidates = sheet.rows.slice(0, 25);
+    let bestRow = candidates[0];
+    let bestScore = -1;
+    for (const r of candidates) {
+      const hs = r.cells.map(hdr);
+      let score = 0;
+      if (hs.some(h => ["sno", "srno", "serialno", "slno"].includes(h))) score++;
+      if (hs.some(h => ["description", "itemdescription", "materialdescription", "itemname", "item"].includes(h))) score += 2;
+      if (hs.some(h => ["itemcodemlfb", "itemcode", "mlfb", "model", "partnumber", "sku"].includes(h))) score += 2;
+      if (hs.some(h => ["stockonhand", "onhand", "qty", "quantity", "stock"].includes(h))) score++;
+      if (hs.some(h => ["price", "rate", "unitprice", "value", "amount"].includes(h))) score++;
+      if (hs.some(h => ["nonmovingfrom", "nonmoving", "nonmovingdate", "ageingfrom", "agingfrom", "deadlockfrom"].includes(h))) score += 2;
+      if (hs.some(h => h === "rack" || h === "rackno" || h === "racklocation" || h === "bin")) score++;
+      if (hs.some(h => ["openqty", "openquantity", "availableqty"].includes(h))) score++;
+      if (score > bestScore) {
+        bestScore = score;
+        bestRow = r;
+      }
+    }
+    return { bestRow, bestScore };
+  };
+
+  let chosenSheet = sheets[0];
+  let chosenHeader = matchSheet(sheets[0]);
+  for (const s of sheets.slice(1)) {
+    const m = matchSheet(s);
+    if (m.bestScore > chosenHeader.bestScore) {
+      chosenSheet = s;
+      chosenHeader = m;
+    }
+  }
+
+  if (!chosenHeader.bestRow || chosenHeader.bestScore < 2) {
+    throw Error(
+      "Could not detect required headers. Expected: S.no, Description, Item Code/MLFB, Stock On Hand, Price, Non-moving from, RACK, Rack, Open Qty."
+    );
+  }
+
+  const headerCells = chosenHeader.bestRow.cells;
+  const headerKeys = headerCells.map(hdr);
+  const findIdx = (aliases: string[]) => headerKeys.findIndex(h => aliases.includes(h));
+
+  const sNoIdx = findIdx(["sno", "srno", "serialno", "slno", "serialnumber"]);
+  const descIdx = findIdx(["description", "itemdescription", "materialdescription", "itemname", "name", "item"]);
+  const codeIdx = findIdx(["itemcodemlfb", "itemcodemlfbno", "mlfb", "itemcode", "model", "partnumber", "sku", "code"]);
+  const stockIdx = findIdx(["stockonhand", "onhand", "stockqty", "stock", "qty", "quantity"]);
+  const priceIdx = findIdx(["price", "rate", "unitprice", "unitrate", "cost", "amount", "value"]);
+  const nonMovingIdx = findIdx([
+    "nonmovingfrom",
+    "nonmovingdate",
+    "nonmoving",
+    "deadlockfrom",
+    "ageingfrom",
+    "agingfrom",
+    "lastmoved",
+    "date"
+  ]);
+  const openQtyIdx = findIdx(["openqty", "openquantity", "availableqty", "balanceqty", "freeqty"]);
+
+  // Preserve both RACK and Rack columns separately (exact match order)
+  const rackIndexes: number[] = [];
+  headerKeys.forEach((h, idx) => {
+    if (h === "rack" || h === "rackno" || h === "racklocation" || h === "rackid" || h === "bin") {
+      rackIndexes.push(idx);
+    }
+  });
+  const rackGroupIdx = rackIndexes[0] ?? -1;
+  const rackIdx = rackIndexes[1] ?? -1;
+
+  if (descIdx < 0 && codeIdx < 0) {
+    throw Error("Header row must include at least Description or Item Code/MLFB.");
+  }
+
+  const dataRows = chosenSheet.rows.filter(r => r.row > chosenHeader.bestRow.row);
+  const records: Omit<NonMovingStockItem, "id">[] = [];
+  let skipped = 0;
+
+  for (const r of dataRows) {
+    const c = r.cells;
+    const description = descIdx >= 0 ? sourceText(c[descIdx]) : "";
+    const itemCode = codeIdx >= 0 ? sourceText(c[codeIdx]) : "";
+    if (!description && !itemCode) {
+      skipped++;
+      continue;
+    }
+
+    const rawNonMoving = nonMovingIdx >= 0 ? c[nonMovingIdx] : "";
+    let nonMovingFrom = "";
+    if (rawNonMoving !== undefined && rawNonMoving !== null && rawNonMoving !== "") {
+      if (typeof rawNonMoving === "number" && rawNonMoving > 20000 && rawNonMoving < 90000) {
+        nonMovingFrom = parseDateValue(rawNonMoving, String(rawNonMoving));
+      } else {
+        nonMovingFrom = sourceText(rawNonMoving);
+      }
+    }
+
+    records.push({
+      sNo: sNoIdx >= 0 && sourceText(c[sNoIdx]) ? sourceText(c[sNoIdx]) : String(records.length + 1),
+      description,
+      itemCode,
+      stockOnHand: stockIdx >= 0 ? nval(c[stockIdx]) ?? 0 : 0,
+      price: priceIdx >= 0 ? nval(c[priceIdx]) ?? 0 : 0,
+      nonMovingFrom,
+      rackGroup: rackGroupIdx >= 0 ? sourceText(c[rackGroupIdx]) : "",
+      rack: rackIdx >= 0 ? sourceText(c[rackIdx]) : "",
+      openQty: openQtyIdx >= 0 ? nval(c[openQtyIdx]) ?? 0 : 0,
+      source: `${filename} · ${chosenSheet.name} · Row ${r.row}`
+    });
+  }
+
+  if (!records.length) {
+    throw Error("No valid data rows found in the uploaded file.");
+  }
+
+  return {
+    sheetName: chosenSheet.name,
+    records,
+    skipped
+  };
 }

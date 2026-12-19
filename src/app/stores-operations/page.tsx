@@ -63,11 +63,6 @@ function StoresOperationsContent() {
     .slice()
     .reverse();
 
-  const pending = state.intakes.filter(x => x.status === "Pending inspection");
-  const reviewed = state.intakes.filter(x => x.status !== "Pending inspection");
-  const passed = reviewed.filter(x => x.usable > 0);
-  const rejectedList = reviewed.filter(x => x.rejected > 0);
-
   // Movement / Receive Modal
   const [movementModalOpen, setMovementModalOpen] = useState(false);
   const [movType, setMovType] = useState<"Receipt" | "Return" | "Issue" | "Reject">("Return");
@@ -293,33 +288,7 @@ function StoresOperationsContent() {
         />
       </div>
 
-      <section className="panel ops-sample">
-        <div>
-          <h2>Try a receipt or site return</h2>
-          <p>
-            Register 2 units of the SCALANCE XB005 switch, inspect condition and reusable quantity, identify matching
-            project materials, then post only passed units to InventorySync.
-          </p>
-          <small>Example transaction only; no live inventory is modified.</small>
-        </div>
-        <div className="actions">
-          <button type="button" className="btn" onClick={() => openMovementModal("Receipt", "SS-0023", 2, true)}>
-            <Icon name="plus" /> Record sample receipt
-          </button>
-          <button type="button" className="btn secondary" onClick={() => openMovementModal("Return", "SS-0023", 2, true)}>
-            Try sample site return
-          </button>
-        </div>
-      </section>
-
       <div id="incoming-inspection" className="stores-inspection">
-        <div className="metric-grid">
-          <MetricCard label="Pending inspection" value={num(pending.length)} caption="Not available for issue" icon="clipboard" color="orange" />
-          <MetricCard label="Reviewed intake records" value={num(reviewed.length)} caption="Stores inspection complete" icon="check" color="blue" />
-          <MetricCard label="Usable goods accepted" value={num(passed.length)} caption="Records with passed quantity" icon="box" />
-          <MetricCard label="Rejected / non-reusable" value={num(rejectedList.length)} caption="Records with excluded quantity" icon="alert" color="red" />
-        </div>
-
         <section className="panel table-panel">
           <div className="panel-head">
             <div>
@@ -347,7 +316,7 @@ function StoresOperationsContent() {
                 <tr>
                   <th>Intake / type</th>
                   <th>Item / Item Code</th>
-                  <th>Source / document</th>
+                  <th>Vendor / document</th>
                   <th>Quality documents</th>
                   <th>Received</th>
                   <th>Reusable</th>
@@ -454,7 +423,7 @@ function StoresOperationsContent() {
                 ) : (
                   <tr>
                     <td colSpan={10} className="empty">
-                      No incoming goods registered. Try the sample site return or record a real demo entry.
+                      No incoming goods registered.
                     </td>
                   </tr>
                 )}
@@ -542,7 +511,7 @@ function StoresOperationsContent() {
               ) : (
                 <tr>
                   <td colSpan={7} className="empty">
-                    No physical movements recorded. Start with the sample receipt.
+                    No physical movements recorded.
                   </td>
                 </tr>
               )}
@@ -588,8 +557,14 @@ function StoresOperationsContent() {
               <input id="m-qty" type="number" min="0.01" step="any" required value={movQty} onChange={e => setMovQty(e.target.value)} />
             </div>
             <div className="field">
-              <label htmlFor="m-proj">Project site / supplier / source</label>
-              <input id="m-proj" required value={movProject} onChange={e => setMovProject(e.target.value)} />
+              <label htmlFor="m-proj">{movType === "Issue" ? "Customer name" : "Vendor name"}</label>
+              <input
+                id="m-proj"
+                required
+                placeholder={movType === "Issue" ? "Enter customer name" : "Enter vendor name"}
+                value={movProject}
+                onChange={e => setMovProject(e.target.value)}
+              />
             </div>
             <div className="field">
               <label htmlFor="m-ref">GRN / issue / return reference</label>

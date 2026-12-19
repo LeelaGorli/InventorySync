@@ -1237,6 +1237,7 @@ export const ALL_PERMISSIONS = [
   "Overview",
   "Item Master",
   "Stock Control",
+  "Non-Moving Stock",
   "Stores Operations",
   "Projects",
   "BOM Matching",
@@ -1253,61 +1254,32 @@ export const SEED_ROLES: RoleDefinition[] = [
     id: "ROLE-STORES",
     key: "stores",
     name: "Stores",
-    description: "Manage physical stock, incoming inspections, item master, and warehouse transfers.",
-    permissions: [
-      "Overview",
-      "Item Master",
-      "Stock Control",
-      "Stores Operations",
-      "Projects",
-      "BOM Matching",
-      "Purchase Requests",
-      "Approvals & Transfers",
-      "Import Items",
-      "Excel Import"
-    ],
+    description: "Full access to all InventorySync features.",
+    permissions: [...ALL_PERMISSIONS],
     isStaticDemo: true
   },
   {
     id: "ROLE-SALES",
     key: "sales",
     name: "Sales",
-    description: "Create customer projects, upload proposal BOMs, and check reusable stock availability.",
-    permissions: ["Overview", "Item Master", "Projects", "BOM Matching", "Purchase Requests", "Reports"],
+    description: "Full access to all InventorySync features.",
+    permissions: [...ALL_PERMISSIONS],
     isStaticDemo: true
   },
   {
     id: "ROLE-PURCHASE",
     key: "purchase",
     name: "Purchase",
-    description: "Review purchase gaps, reorder suggestions, vendor workbooks, and BOM procurement.",
-    permissions: [
-      "Overview",
-      "Item Master",
-      "Stock Control",
-      "Projects",
-      "BOM Matching",
-      "Purchase Requests",
-      "Reports",
-      "Import Items",
-      "Excel Import"
-    ],
+    description: "Full access to all InventorySync features.",
+    permissions: [...ALL_PERMISSIONS],
     isStaticDemo: true
   },
   {
     id: "ROLE-ACCOUNTANT",
     key: "accountant",
     name: "Accountant",
-    description: "Audit inventory valuation, purchase avoidance savings, rejected stock, and approvals.",
-    permissions: [
-      "Overview",
-      "Stock Control",
-      "Projects",
-      "Purchase Requests",
-      "Approvals & Transfers",
-      "Reports",
-      "Users & Roles"
-    ],
+    description: "Full access to all InventorySync features.",
+    permissions: [...ALL_PERMISSIONS],
     isStaticDemo: true
   }
 ];

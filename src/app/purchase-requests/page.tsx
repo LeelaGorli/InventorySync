@@ -15,8 +15,6 @@ function PurchaseRequestsContent() {
   const searchParams = useSearchParams();
   const {
     state,
-    currentRole,
-    loginAsDemoRole,
     recordPurchaseDetails,
     showToast
   } = useInventory();
@@ -134,16 +132,14 @@ function PurchaseRequestsContent() {
     }
   };
 
-  const isPurchaseRole = currentRole?.key === "purchase";
-
   return (
     <>
       <div className="page-heading">
         <div>
           <h1>Purchase Requests</h1>
           <p>
-            Unavailable BOM items redirected from projects. Purchase team records the purchase date and total amount
-            spent for each item.
+            Unavailable BOM items redirected from projects. Record the purchase date and total amount spent for each
+            item.
           </p>
         </div>
         <div className="actions">
@@ -152,32 +148,6 @@ function PurchaseRequestsContent() {
           </Link>
         </div>
       </div>
-
-      {!isPurchaseRole && (
-        <div className="data-note" style={{ justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <Icon name="info" />
-            <span>
-              You are currently signed in as <strong>{currentRole?.name || "Guest"}</strong>. Switch to{" "}
-              <strong>Purchase</strong> to manage these requests as the Purchase team.
-            </span>
-          </div>
-          <button
-            type="button"
-            className="btn small"
-            onClick={() => {
-              try {
-                loginAsDemoRole("purchase");
-                showToast("Switched to Purchase role.");
-              } catch (err: any) {
-                showToast(err?.message || "Unable to switch role.");
-              }
-            }}
-          >
-            Switch to Purchase
-          </button>
-        </div>
-      )}
 
       <div className="metric-grid">
         <MetricCard

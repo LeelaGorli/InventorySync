@@ -233,6 +233,20 @@ export interface PurchaseRequest {
   updatedBy?: string;
 }
 
+export interface NonMovingStockItem {
+  id: string;
+  sNo: string;
+  description: string;
+  itemCode: string;
+  stockOnHand: number;
+  price: number;
+  nonMovingFrom: string;
+  rackGroup: string;
+  rack: string;
+  openQty: number;
+  source?: string;
+}
+
 export interface InventoryState {
   items: InventoryItem[];
   bom: BOMLine[];
@@ -245,6 +259,7 @@ export interface InventoryState {
   forecasts: ForecastEntry[];
   requests: TransferRequest[];
   purchaseRequests: PurchaseRequest[];
+  nonMovingItems: NonMovingStockItem[];
   ledger: LedgerEvent[];
   exampleStockLimitsVersion: number;
 }

@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
+  ALL_PERMISSIONS,
   demoForecasts,
   PROPOSAL_BOM,
   SEED_BOM,
@@ -29,6 +30,7 @@ import type {
   InventoryItem,
   InventoryState,
   LedgerEvent,
+  NonMovingStockItem,
   ParsedBOMRecord,
   ParsedWorkbookPreview,
   ProjectRecord,
@@ -100,6 +102,7 @@ function createInitialState(): InventoryState {
     forecasts: demoForecasts(),
     requests: [],
     purchaseRequests: [],
+    nonMovingItems: [],
     ledger: [],
     exampleStockLimitsVersion: 1
   };
@@ -131,10 +134,18 @@ function loadStateFromStorage(): InventoryState {
     });
 
     const roles = (Array.isArray(parsed.roles) && parsed.roles.length ? parsed.roles : base.roles).map(role => {
-      if (role.isStaticDemo && !role.permissions.includes("Purchase Requests")) {
-        return { ...role, permissions: [...role.permissions, "Purchase Requests"] };
+      const mergedPermissions = [...new Set([...(role.permissions || []), ...ALL_PERMISSIONS])];
+      if (role.isStaticDemo) {
+        return {
+          ...role,
+          description: "Full access to all InventorySync features.",
+          permissions: mergedPermissions
+        };
       }
-      return role;
+      return {
+        ...role,
+        permissions: mergedPermissions
+      };
     });
 
     const users = (Array.isArray(parsed.users) && parsed.users.length ? parsed.users : base.users).map(user => {
@@ -152,6 +163,7 @@ function loadStateFromStorage(): InventoryState {
       intakes: Array.isArray(parsed.intakes) ? parsed.intakes : [],
       forecasts: Array.isArray(parsed.forecasts) ? parsed.forecasts : demoForecasts(),
       purchaseRequests: Array.isArray(parsed.purchaseRequests) ? parsed.purchaseRequests : [],
+      nonMovingItems: Array.isArray(parsed.nonMovingItems) ? parsed.nonMovingItems : [],
       projects: Array.isArray(parsed.projects) && parsed.projects.length ? parsed.projects : base.projects,
       roles,
       users,
@@ -240,6 +252,9 @@ interface InventoryContextValue {
   setPlanLimits: (itemId: string, min: number | null, max: number | null) => void;
   commitMasterItems: (records: Omit<InventoryItem, "id">[]) => number;
   commitWorkbookImport: (preview: ParsedWorkbookPreview, replaceBomIds?: Set<string>) => void;
+  importNonMovingItems: (records: Omit<NonMovingStockItem, "id">[], replaceExisting?: boolean) => number;
+  deleteNonMovingItem: (id: string) => void;
+  clearNonMovingItems: () => void;
 }
 
 const InventoryContext = createContext<InventoryContextValue | null>(null);
@@ -1016,7 +1031,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
           throw Error("Enter a valid positive incoming quantity.");
         }
         if (!payload.project || !payload.reference || !payload.receiver) {
-          throw Error("Enter project/source, receipt reference and receiver.");
+          throw Error("Enter vendor name, receipt reference and receiver.");
         }
         if (
           prev.intakes.some(
@@ -1416,6 +1431,38 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
     [setStateAndSave]
   );
 
+  const importNonMovingItems = useCallback(
+    (records: Omit<NonMovingStockItem, "id">[], replaceExisting = false) => {
+      if (!records.length) throw Error("No rows to import.");
+      setStateAndSave(prev => {
+        const added: NonMovingStockItem[] = records.map(r => ({ ...r, id: uid("NM") }));
+        return {
+          ...prev,
+          nonMovingItems: replaceExisting ? added : [...prev.nonMovingItems, ...added]
+        };
+      });
+      return records.length;
+    },
+    [setStateAndSave]
+  );
+
+  const deleteNonMovingItem = useCallback(
+    (id: string) => {
+      setStateAndSave(prev => ({
+        ...prev,
+        nonMovingItems: prev.nonMovingItems.filter(x => x.id !== id)
+      }));
+    },
+    [setStateAndSave]
+  );
+
+  const clearNonMovingItems = useCallback(() => {
+    setStateAndSave(prev => ({
+      ...prev,
+      nonMovingItems: []
+    }));
+  }, [setStateAndSave]);
+
   return (
     <InventoryContext.Provider
       value={{
@@ -1461,7 +1508,10 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         deleteEstimate,
         setPlanLimits,
         commitMasterItems,
-        commitWorkbookImport
+        commitWorkbookImport,
+        importNonMovingItems,
+        deleteNonMovingItem,
+        clearNonMovingItems
       }}
     >
       {children}
