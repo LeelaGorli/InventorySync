@@ -205,6 +205,34 @@ export interface LedgerEvent {
   sourceType: StockSourceType;
 }
 
+export type PurchaseRequestStatus = "Pending Purchase" | "Purchased";
+
+export interface PurchaseRequest {
+  id: string;
+  bomId: string;
+  project: string;
+  panel: string;
+  name: string;
+  model: string;
+  make: string;
+  unit: string;
+  requiredQty: number;
+  availableQty: number;
+  shortfallQty: number;
+  estimatedUnitPrice: number | null;
+  estimatedAmount: number | null;
+  reason: "Not Available" | "Partial Stock" | "Code missing";
+  status: PurchaseRequestStatus;
+  requestedDate: string;
+  requestedBy: string;
+  purchaseDate?: string;
+  purchaseAmount?: number;
+  vendor?: string;
+  poReference?: string;
+  notes?: string;
+  updatedBy?: string;
+}
+
 export interface InventoryState {
   items: InventoryItem[];
   bom: BOMLine[];
@@ -216,6 +244,7 @@ export interface InventoryState {
   intakes: IntakeRecord[];
   forecasts: ForecastEntry[];
   requests: TransferRequest[];
+  purchaseRequests: PurchaseRequest[];
   ledger: LedgerEvent[];
   exampleStockLimitsVersion: number;
 }

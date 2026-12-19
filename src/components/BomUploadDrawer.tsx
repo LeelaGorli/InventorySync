@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Icon } from "@/components/Icons";
 import { MetricCard } from "@/components/MetricCard";
 import { useInventory } from "@/context/InventoryContext";
@@ -17,7 +18,13 @@ interface BomUploadDrawerProps {
   initialRows: ParsedBOMRecord[];
   targetProjectCode?: string;
   onClose: () => void;
-  onConfirmed?: (summary: { importedCount: number; deductedUnits: number; updatedItemCount: number }) => void;
+  onConfirmed?: (summary: {
+    importedCount: number;
+    deductedUnits: number;
+    updatedItemCount: number;
+    purchaseRequestCount: number;
+    purchaseProject: string;
+  }) => void;
 }
 
 export function BomUploadDrawer({
@@ -28,6 +35,7 @@ export function BomUploadDrawer({
   onClose,
   onConfirmed
 }: BomUploadDrawerProps) {
+  const router = useRouter();
   const { state, confirmBomWithStockDeduction, showToast } = useInventory();
   const [rows, setRows] = useState<ExtractedDrawerRow[]>([]);
   const [query, setQuery] = useState("");
@@ -143,6 +151,20 @@ export function BomUploadDrawer({
       label,
       projectOverride.trim() || undefined
     );
+    if (result.purchaseRequestCount > 0) {
+      showToast(
+        `Confirmed ${result.importedCount} BOM item(s). ${result.purchaseRequestCount} unavailable item(s) sent to Purchase team.`
+      );
+      onConfirmed?.(result);
+      onClose();
+      const targetProj = result.purchaseProject || projectOverride.trim() || targetProjectCode || "";
+      router.push(
+        targetProj
+          ? `/purchase-requests?project=${encodeURIComponent(targetProj)}`
+          : "/purchase-requests"
+      );
+      return;
+    }
     showToast(
       `Confirmed ${result.importedCount} BOM item(s). Reduced ${num(result.deductedUnits)} unit(s) across ${result.updatedItemCount} Item Master record(s).`
     );
@@ -424,8 +446,14 @@ export function BomUploadDrawer({
 
         <div className="drawer-footer">
           <div className="subtle">
-            {rows.length} row(s) selected · Confirming will add BOM items and reduce{" "}
-            <strong>{num(stats.totalDeduct)}</strong> available unit(s) from Item Master.
+            {rows.length} row(s) selected · Confirming will add BOM items, reduce{" "}
+            <strong>{num(stats.totalDeduct)}</strong> available unit(s) from Item Master
+            {stats.partial + stats.notAvail > 0 ? (
+              <>
+                , and redirect <strong>{num(stats.partial + stats.notAvail)}</strong> unavailable item(s) to Purchase
+              </>
+            ) : null}
+            .
           </div>
           <div className="actions">
             <button type="button" className="btn secondary" onClick={onClose}>

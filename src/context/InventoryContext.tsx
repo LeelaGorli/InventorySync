@@ -32,6 +32,7 @@ import type {
   ParsedBOMRecord,
   ParsedWorkbookPreview,
   ProjectRecord,
+  PurchaseRequest,
   QualityDoc,
   RoleDefinition,
   TransferRequest
@@ -39,6 +40,52 @@ import type {
 
 const STORAGE_KEY = "stocksync-management-20261217-v1";
 const BRAND_KEY = STORAGE_KEY + "-logo";
+
+const STATIC_USER_NAME_MAP: Record<string, string> = {
+  "USR-STORES": "Stores",
+  "USR-SALES": "Sales",
+  "USR-PURCHASE": "Purchase",
+  "USR-ACCOUNTANT": "Accountant"
+};
+
+function createPurchaseRequestFromBom(
+  line: BOMLine,
+  availableQty: number,
+  requestedBy: string
+): PurchaseRequest | null {
+  const safeAvail = Math.max(0, availableQty);
+  const hasModel = Boolean(line.model && line.model.trim());
+  if (hasModel && safeAvail >= line.qty) return null;
+
+  const shortfallQty = Math.round((hasModel ? Math.max(0, line.qty - safeAvail) : line.qty) * 1e8) / 1e8;
+  if (shortfallQty <= 0) return null;
+
+  const reason: PurchaseRequest["reason"] = !hasModel
+    ? "Code missing"
+    : safeAvail > 0
+      ? "Partial Stock"
+      : "Not Available";
+
+  return {
+    id: uid("PR"),
+    bomId: line.id,
+    project: line.project,
+    panel: line.panel,
+    name: line.name,
+    model: line.model || "",
+    make: line.make || "",
+    unit: line.unit,
+    requiredQty: line.qty,
+    availableQty: safeAvail,
+    shortfallQty,
+    estimatedUnitPrice: line.unitPrice,
+    estimatedAmount: line.unitPrice == null ? null : Math.round(shortfallQty * line.unitPrice * 100) / 100,
+    reason,
+    status: "Pending Purchase",
+    requestedDate: todayISO(),
+    requestedBy
+  };
+}
 
 function createInitialState(): InventoryState {
   return {
@@ -52,6 +99,7 @@ function createInitialState(): InventoryState {
     intakes: [],
     forecasts: demoForecasts(),
     requests: [],
+    purchaseRequests: [],
     ledger: [],
     exampleStockLimitsVersion: 1
   };
@@ -82,15 +130,31 @@ function loadStateFromStorage(): InventoryState {
       };
     });
 
+    const roles = (Array.isArray(parsed.roles) && parsed.roles.length ? parsed.roles : base.roles).map(role => {
+      if (role.isStaticDemo && !role.permissions.includes("Purchase Requests")) {
+        return { ...role, permissions: [...role.permissions, "Purchase Requests"] };
+      }
+      return role;
+    });
+
+    const users = (Array.isArray(parsed.users) && parsed.users.length ? parsed.users : base.users).map(user => {
+      const normalizedName = STATIC_USER_NAME_MAP[user.id];
+      if (normalizedName && user.name !== normalizedName) {
+        return { ...user, name: normalizedName };
+      }
+      return user;
+    });
+
     return {
       ...base,
       ...parsed,
       items,
       intakes: Array.isArray(parsed.intakes) ? parsed.intakes : [],
       forecasts: Array.isArray(parsed.forecasts) ? parsed.forecasts : demoForecasts(),
+      purchaseRequests: Array.isArray(parsed.purchaseRequests) ? parsed.purchaseRequests : [],
       projects: Array.isArray(parsed.projects) && parsed.projects.length ? parsed.projects : base.projects,
-      roles: Array.isArray(parsed.roles) && parsed.roles.length ? parsed.roles : base.roles,
-      users: Array.isArray(parsed.users) && parsed.users.length ? parsed.users : base.users,
+      roles,
+      users,
       currentUserId: parsed.currentUserId !== undefined ? parsed.currentUserId : base.currentUserId
     };
   } catch {
@@ -123,8 +187,22 @@ interface InventoryContextValue {
   // Projects
   createProject: (payload: Omit<ProjectRecord, "id">) => ProjectRecord;
   updateProjectStatus: (projectId: string, status: ProjectRecord["status"]) => void;
-  addProjectItem: (payload: Omit<BOMLine, "id">, deductFromMaster: boolean) => { deducted: number };
+  addProjectItem: (
+    payload: Omit<BOMLine, "id">,
+    deductFromMaster: boolean
+  ) => { deducted: number; shortfallQty: number; purchaseRequestId: string | null };
   deleteBomLine: (bomId: string) => void;
+  sendBomToPurchase: (bomId: string) => { request: PurchaseRequest; created: boolean };
+  recordPurchaseDetails: (
+    reqId: string,
+    payload: {
+      purchaseDate: string;
+      purchaseAmount: number;
+      vendor?: string;
+      poReference?: string;
+      notes?: string;
+    }
+  ) => PurchaseRequest;
   // Items & Stock
   upsertItem: (payload: Omit<InventoryItem, "id">, existingId?: string, stockOnly?: boolean) => void;
   applyDemoLimits: () => number;
@@ -147,7 +225,13 @@ interface InventoryContextValue {
     records: ParsedBOMRecord[],
     sourceLabel: string,
     targetProjectCode?: string
-  ) => { importedCount: number; deductedUnits: number; updatedItemCount: number };
+  ) => {
+    importedCount: number;
+    deductedUnits: number;
+    updatedItemCount: number;
+    purchaseRequestCount: number;
+    purchaseProject: string;
+  };
   createReuseRequests: (allocs: { bom: BOMLine; item: InventoryItem; qty: number }[]) => number;
   advanceRequest: (reqId: string, step: "stores" | "tech" | "manager" | "transfer", reviewer: string) => void;
   rejectRequest: (reqId: string, reason: string) => void;
@@ -398,27 +482,47 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
 
   const addProjectItem = useCallback(
     (payload: Omit<BOMLine, "id">, deductFromMaster: boolean) => {
-      let deducted = 0;
+      if (!payload.project || !payload.name || payload.qty <= 0) {
+        throw Error("Project, item name and positive quantity are required.");
+      }
+
+      const matchedNow = payload.model
+        ? state.items.filter(
+            i =>
+              norm(i.model) === norm(payload.model) &&
+              i.unit === payload.unit &&
+              i.qty > 0 &&
+              (!i.make || !payload.make || norm(i.make) === norm(payload.make))
+          )
+        : [];
+      const availableNow = matchedNow.reduce((sum, i) => sum + Math.max(0, i.qty), 0);
+      const deductedEstimate = deductFromMaster && payload.model ? Math.min(availableNow, payload.qty) : 0;
+      const hasModel = Boolean(payload.model && payload.model.trim());
+      const shortfallNow = hasModel ? Math.max(0, Math.round((payload.qty - availableNow) * 1e8) / 1e8) : payload.qty;
+      const newLineId = uid("B");
+      const newPrId = shortfallNow > 0 ? uid("PR") : null;
+
       setStateAndSave(prev => {
-        if (!payload.project || !payload.name || payload.qty <= 0) {
-          throw Error("Project, item name and positive quantity are required.");
-        }
-        const newLine: BOMLine = { ...payload, id: uid("B") };
+        const newLine: BOMLine = { ...payload, id: newLineId };
         let working: InventoryState = { ...prev, bom: [...prev.bom, newLine] };
+
+        const matchedCandidates = payload.model
+          ? working.items
+              .filter(
+                i =>
+                  norm(i.model) === norm(payload.model) &&
+                  i.unit === payload.unit &&
+                  i.qty > 0 &&
+                  (!i.make || !payload.make || norm(i.make) === norm(payload.make))
+              )
+              .sort((a, b) => Number(a.sourceType !== "Actual stock") - Number(b.sourceType !== "Actual stock"))
+          : [];
+
+        const availableBefore = matchedCandidates.reduce((sum, i) => sum + Math.max(0, i.qty), 0);
 
         if (deductFromMaster && payload.model) {
           let remainingNeed = payload.qty;
-          const candidates = working.items
-            .filter(
-              i =>
-                norm(i.model) === norm(payload.model) &&
-                i.unit === payload.unit &&
-                i.qty > 0 &&
-                (!i.make || !payload.make || norm(i.make) === norm(payload.make))
-            )
-            .sort((a, b) => Number(a.sourceType !== "Actual stock") - Number(b.sourceType !== "Actual stock"));
-
-          for (const candidate of candidates) {
+          for (const candidate of matchedCandidates) {
             if (remainingNeed <= 0) break;
             const take = Math.min(candidate.qty, remainingNeed);
             if (take > 0) {
@@ -443,16 +547,28 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
                 },
                 -take
               ).nextState;
-              deducted += take;
               remainingNeed -= take;
             }
           }
         }
+
+        const pr = createPurchaseRequestFromBom(
+          newLine,
+          availableBefore,
+          currentUser?.name || "Project Team"
+        );
+        if (pr) {
+          working = {
+            ...working,
+            purchaseRequests: [{ ...pr, id: newPrId || pr.id }, ...working.purchaseRequests]
+          };
+        }
+
         return working;
       });
-      return { deducted };
+      return { deducted: deductedEstimate, shortfallQty: shortfallNow, purchaseRequestId: newPrId };
     },
-    [postMovementOnItem, setStateAndSave]
+    [currentUser?.name, postMovementOnItem, setStateAndSave, state.items]
   );
 
   const deleteBomLine = useCallback(
@@ -461,20 +577,149 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         if (prev.requests.some(r => r.bomId === bomId && r.status !== "Rejected")) {
           throw Error("Cannot delete a BOM line with active or completed transfer requests.");
         }
-        return { ...prev, bom: prev.bom.filter(b => b.id !== bomId) };
+        return {
+          ...prev,
+          bom: prev.bom.filter(b => b.id !== bomId),
+          purchaseRequests: prev.purchaseRequests.filter(
+            pr => !(pr.bomId === bomId && pr.status === "Pending Purchase")
+          )
+        };
       });
     },
     [setStateAndSave]
   );
 
-  const confirmBomWithStockDeduction = useCallback(
-    (records: ParsedBOMRecord[], sourceLabel: string, targetProjectCode?: string) => {
-      let importedCount = 0;
-      let deductedUnits = 0;
-      const touchedItems = new Set<string>();
+  const sendBomToPurchase = useCallback(
+    (bomId: string) => {
+      const line = state.bom.find(b => b.id === bomId);
+      if (!line) throw Error("BOM item not found.");
+
+      const existing = state.purchaseRequests.find(pr => pr.bomId === bomId);
+      if (existing) {
+        return { request: existing, created: false };
+      }
+
+      const availableQty = line.model
+        ? state.items
+            .filter(
+              i =>
+                norm(i.model) === norm(line.model) &&
+                i.unit === line.unit &&
+                i.qty > 0 &&
+                (!i.make || !line.make || norm(i.make) === norm(line.make))
+            )
+            .reduce((sum, i) => sum + Math.max(0, i.qty), 0)
+        : 0;
+
+      const pr = createPurchaseRequestFromBom(
+        line,
+        availableQty,
+        currentUser?.name || "Project Team"
+      );
+      if (!pr) {
+        throw Error("This item is already available in stock.");
+      }
 
       setStateAndSave(prev => {
-        if (!records.length) throw Error("No BOM rows remaining to confirm.");
+        if (prev.purchaseRequests.some(x => x.bomId === bomId)) return prev;
+        return {
+          ...prev,
+          purchaseRequests: [pr, ...prev.purchaseRequests]
+        };
+      });
+      return { request: pr, created: true };
+    },
+    [currentUser?.name, setStateAndSave, state.bom, state.items, state.purchaseRequests]
+  );
+
+  const recordPurchaseDetails = useCallback(
+    (
+      reqId: string,
+      payload: {
+        purchaseDate: string;
+        purchaseAmount: number;
+        vendor?: string;
+        poReference?: string;
+        notes?: string;
+      }
+    ) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.purchaseDate)) {
+        throw Error("Please select a valid purchase date.");
+      }
+      if (!Number.isFinite(payload.purchaseAmount) || payload.purchaseAmount <= 0) {
+        throw Error("Enter a valid positive purchase amount.");
+      }
+      let updated!: PurchaseRequest;
+      setStateAndSave(prev => {
+        const target = prev.purchaseRequests.find(pr => pr.id === reqId);
+        if (!target) throw Error("Purchase request not found.");
+        updated = {
+          ...target,
+          purchaseDate: payload.purchaseDate,
+          purchaseAmount: Math.round(payload.purchaseAmount * 100) / 100,
+          vendor: payload.vendor?.trim() || undefined,
+          poReference: payload.poReference?.trim() || undefined,
+          notes: payload.notes?.trim() || undefined,
+          status: "Purchased",
+          updatedBy: currentUser?.name || "Purchase"
+        };
+        return {
+          ...prev,
+          purchaseRequests: prev.purchaseRequests.map(pr => (pr.id === reqId ? updated : pr))
+        };
+      });
+      return updated;
+    },
+    [currentUser?.name, setStateAndSave]
+  );
+
+  const confirmBomWithStockDeduction = useCallback(
+    (records: ParsedBOMRecord[], sourceLabel: string, targetProjectCode?: string) => {
+      if (!records.length) throw Error("No BOM rows remaining to confirm.");
+
+      // Pre-calculate summary deterministically from current state snapshot
+      const simQty = new Map<string, number>();
+      state.items.forEach(i => simQty.set(i.id, i.qty));
+      let simDeducted = 0;
+      let simPurchaseCount = 0;
+      let purchaseProject = targetProjectCode?.trim() || "";
+      const simTouched = new Set<string>();
+
+      for (const r of records) {
+        const project = (targetProjectCode || r.project).trim();
+        const candidates =
+          r.model && r.qty > 0
+            ? state.items
+                .filter(
+                  i =>
+                    norm(i.model) === norm(r.model) &&
+                    i.unit === r.unit &&
+                    (simQty.get(i.id) || 0) > 0 &&
+                    (!i.make || !r.make || norm(i.make) === norm(r.make))
+                )
+                .sort((a, b) => Number(a.sourceType !== "Actual stock") - Number(b.sourceType !== "Actual stock"))
+            : [];
+        const availBefore = candidates.reduce((s, i) => s + Math.max(0, simQty.get(i.id) || 0), 0);
+        let need = r.qty;
+        for (const cand of candidates) {
+          if (need <= 0) break;
+          const avail = simQty.get(cand.id) || 0;
+          const take = Math.min(avail, need);
+          if (take > 0) {
+            simQty.set(cand.id, avail - take);
+            simDeducted += take;
+            need -= take;
+            simTouched.add(cand.id);
+          }
+        }
+        const hasModel = Boolean(r.model && r.model.trim());
+        if (!hasModel || availBefore < r.qty) {
+          simPurchaseCount++;
+          if (!purchaseProject) purchaseProject = project;
+        }
+      }
+
+      setStateAndSave(prev => {
         let working: InventoryState = { ...prev };
 
         // Auto-register any new project codes found in this BOM into Projects
@@ -503,24 +748,30 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         }
 
         const newBomLines: BOMLine[] = [];
+        const newPurchaseRequests: PurchaseRequest[] = [];
 
         for (const r of records) {
           const project = (targetProjectCode || r.project).trim();
           const line: BOMLine = { ...r, project, id: uid("B") };
           newBomLines.push(line);
 
+          const candidates =
+            r.model && r.qty > 0
+              ? working.items
+                  .filter(
+                    i =>
+                      norm(i.model) === norm(r.model) &&
+                      i.unit === r.unit &&
+                      i.qty > 0 &&
+                      (!i.make || !r.make || norm(i.make) === norm(r.make))
+                  )
+                  .sort((a, b) => Number(a.sourceType !== "Actual stock") - Number(b.sourceType !== "Actual stock"))
+              : [];
+
+          const availableBefore = candidates.reduce((sum, i) => sum + Math.max(0, i.qty), 0);
+
           if (r.model && r.qty > 0) {
             let need = r.qty;
-            const candidates = working.items
-              .filter(
-                i =>
-                  norm(i.model) === norm(r.model) &&
-                  i.unit === r.unit &&
-                  i.qty > 0 &&
-                  (!i.make || !r.make || norm(i.make) === norm(r.make))
-              )
-              .sort((a, b) => Number(a.sourceType !== "Actual stock") - Number(b.sourceType !== "Actual stock"));
-
             for (const cand of candidates) {
               if (need <= 0) break;
               const take = Math.min(cand.qty, need);
@@ -546,24 +797,37 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
                   },
                   -take
                 ).nextState;
-                deductedUnits += take;
                 need -= take;
-                touchedItems.add(cand.id);
               }
             }
           }
+
+          const pr = createPurchaseRequestFromBom(
+            line,
+            availableBefore,
+            currentUser?.name || "Project Team"
+          );
+          if (pr) {
+            newPurchaseRequests.push(pr);
+          }
         }
 
-        importedCount = newBomLines.length;
         return {
           ...working,
-          bom: [...working.bom, ...newBomLines]
+          bom: [...working.bom, ...newBomLines],
+          purchaseRequests: [...newPurchaseRequests, ...working.purchaseRequests]
         };
       });
 
-      return { importedCount, deductedUnits, updatedItemCount: touchedItems.size };
+      return {
+        importedCount: records.length,
+        deductedUnits: simDeducted,
+        updatedItemCount: simTouched.size,
+        purchaseRequestCount: simPurchaseCount,
+        purchaseProject
+      };
     },
-    [currentUser?.name, postMovementOnItem, setStateAndSave]
+    [currentUser?.name, postMovementOnItem, setStateAndSave, state.items]
   );
 
   const upsertItem = useCallback(
@@ -1179,6 +1443,8 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         updateProjectStatus,
         addProjectItem,
         deleteBomLine,
+        sendBomToPurchase,
+        recordPurchaseDetails,
         upsertItem,
         applyDemoLimits,
         recordOutboundMovement,

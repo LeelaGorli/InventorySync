@@ -1240,6 +1240,7 @@ export const ALL_PERMISSIONS = [
   "Stores Operations",
   "Projects",
   "BOM Matching",
+  "Purchase Requests",
   "Approvals & Transfers",
   "Reports",
   "Import Items",
@@ -1260,6 +1261,7 @@ export const SEED_ROLES: RoleDefinition[] = [
       "Stores Operations",
       "Projects",
       "BOM Matching",
+      "Purchase Requests",
       "Approvals & Transfers",
       "Import Items",
       "Excel Import"
@@ -1271,7 +1273,7 @@ export const SEED_ROLES: RoleDefinition[] = [
     key: "sales",
     name: "Sales",
     description: "Create customer projects, upload proposal BOMs, and check reusable stock availability.",
-    permissions: ["Overview", "Item Master", "Projects", "BOM Matching", "Reports"],
+    permissions: ["Overview", "Item Master", "Projects", "BOM Matching", "Purchase Requests", "Reports"],
     isStaticDemo: true
   },
   {
@@ -1285,6 +1287,7 @@ export const SEED_ROLES: RoleDefinition[] = [
       "Stock Control",
       "Projects",
       "BOM Matching",
+      "Purchase Requests",
       "Reports",
       "Import Items",
       "Excel Import"
@@ -1300,6 +1303,7 @@ export const SEED_ROLES: RoleDefinition[] = [
       "Overview",
       "Stock Control",
       "Projects",
+      "Purchase Requests",
       "Approvals & Transfers",
       "Reports",
       "Users & Roles"
@@ -1311,7 +1315,7 @@ export const SEED_ROLES: RoleDefinition[] = [
 export const SEED_USERS: DemoUser[] = [
   {
     id: "USR-STORES",
-    name: "Stores Officer",
+    name: "Stores",
     email: "stores@inventorysync.demo",
     password: "stores123",
     roleKey: "stores",
@@ -1321,7 +1325,7 @@ export const SEED_USERS: DemoUser[] = [
   },
   {
     id: "USR-SALES",
-    name: "Sales Coordinator",
+    name: "Sales",
     email: "sales@inventorysync.demo",
     password: "sales123",
     roleKey: "sales",
@@ -1331,7 +1335,7 @@ export const SEED_USERS: DemoUser[] = [
   },
   {
     id: "USR-PURCHASE",
-    name: "Purchase Lead",
+    name: "Purchase",
     email: "purchase@inventorysync.demo",
     password: "purchase123",
     roleKey: "purchase",
@@ -1341,7 +1345,7 @@ export const SEED_USERS: DemoUser[] = [
   },
   {
     id: "USR-ACCOUNTANT",
-    name: "Finance Accountant",
+    name: "Accountant",
     email: "accountant@inventorysync.demo",
     password: "accountant123",
     roleKey: "accountant",

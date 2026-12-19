@@ -75,7 +75,7 @@ function StoresOperationsContent() {
   const [movQty, setMovQty] = useState("1");
   const [movProject, setMovProject] = useState("NXA-26-206");
   const [movRef, setMovRef] = useState("");
-  const [movActor, setMovActor] = useState("Stores officer");
+  const [movActor, setMovActor] = useState("Stores");
   const [testReq, setTestReq] = useState("");
   const [calReq, setCalReq] = useState("");
   const [testFiles, setTestFiles] = useState<File[]>([]);
@@ -119,7 +119,7 @@ function StoresOperationsContent() {
           ? "DEMO-MOVEMENT"
           : ""
     );
-    setMovActor("Stores officer");
+    setMovActor("Stores");
     setTestReq(isSample ? "no" : "");
     setCalReq(isSample ? "no" : "");
     setTestFiles([]);
@@ -244,9 +244,6 @@ function StoresOperationsContent() {
           </button>
           <button type="button" className="btn secondary" onClick={() => openMovementModal("Issue")}>
             <Icon name="transfer" /> Material outward / issue
-          </button>
-          <button type="button" className="btn secondary" onClick={() => openMovementModal("Receipt")}>
-            <Icon name="layers" /> Other movement
           </button>
         </div>
       </div>

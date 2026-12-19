@@ -21,6 +21,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/stores-operations", label: "Stores Operations", icon: "transfer" },
   { href: "/projects", label: "Projects", icon: "folder" },
   { href: "/bom-matching", label: "BOM Matching", icon: "file" },
+  { href: "/purchase-requests", label: "Purchase Requests", icon: "cart" },
   { href: "/approvals-transfers", label: "Approvals & Transfers", icon: "transfer" },
   { href: "/reports", label: "Reports", icon: "chart" },
   { href: "/import-items", label: "Import Items", icon: "download", section: "Resources" },
@@ -54,6 +55,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const pendingCount = state.requests.filter(r =>
     ["Stores review", "Technical review", "Management review", "Approved"].includes(r.status)
+  ).length;
+  const pendingPurchaseCount = state.purchaseRequests.filter(
+    pr => pr.status === "Pending Purchase"
   ).length;
 
   const currentNav = NAV_ITEMS.find(n => n.href === pathname) || NAV_ITEMS[0];
@@ -155,6 +159,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {item.label}
                   {item.href === "/approvals-transfers" && pendingCount > 0 && (
                     <span className="nav-count">{pendingCount}</span>
+                  )}
+                  {item.href === "/purchase-requests" && pendingPurchaseCount > 0 && (
+                    <span className="nav-count">{pendingPurchaseCount}</span>
                   )}
                 </Link>
               </React.Fragment>

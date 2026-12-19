@@ -43,7 +43,7 @@ export default function ApprovalsTransfersPage() {
     setCheck2(false);
     setReviewer(
       step === "stores"
-        ? "Stores officer"
+        ? "Stores"
         : step === "tech"
           ? "Engineering reviewer"
           : step === "manager"

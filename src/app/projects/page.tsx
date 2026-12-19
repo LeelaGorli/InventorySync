@@ -2,6 +2,7 @@
 
 import React, { useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { BomUploadDrawer } from "@/components/BomUploadDrawer";
 import { Icon } from "@/components/Icons";
 import { MetricCard } from "@/components/MetricCard";
@@ -13,6 +14,7 @@ import { fileRef, parseBatchBOM, readCSVSheets, readXlsx } from "@/lib/xlsxParse
 import type { ParsedBOMRecord, ProjectRecord } from "@/types/inventory";
 
 export default function ProjectsPage() {
+  const router = useRouter();
   const {
     state,
     currentUser,
@@ -20,6 +22,7 @@ export default function ProjectsPage() {
     updateProjectStatus,
     addProjectItem,
     deleteBomLine,
+    sendBomToPurchase,
     showToast
   } = useInventory();
 
@@ -138,6 +141,39 @@ export default function ProjectsPage() {
     setIPrice(String(found.price));
   };
 
+  const projectPendingPurchaseCount = useMemo(() => {
+    if (!selectedProject) return 0;
+    return state.purchaseRequests.filter(
+      pr =>
+        pr.project.toLowerCase() === selectedProject.code.toLowerCase() &&
+        pr.status === "Pending Purchase"
+    ).length;
+  }, [state.purchaseRequests, selectedProject]);
+
+  const purchaseByBomId = useMemo(() => {
+    const map = new Map<string, (typeof state.purchaseRequests)[number]>();
+    for (const pr of state.purchaseRequests) {
+      map.set(pr.bomId, pr);
+    }
+    return map;
+  }, [state.purchaseRequests]);
+
+  const handleSendToPurchase = (bomId: string) => {
+    try {
+      const { request, created } = sendBomToPurchase(bomId);
+      showToast(
+        created
+          ? `Sent "${request.name}" to Purchase team.`
+          : `Opening existing Purchase request ${request.id}.`
+      );
+      router.push(
+        `/purchase-requests?project=${encodeURIComponent(request.project)}&focus=${encodeURIComponent(request.id)}`
+      );
+    } catch (err: any) {
+      showToast(err?.message || "Unable to send item to Purchase team.");
+    }
+  };
+
   const handleAddItem = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedProject) return;
@@ -169,6 +205,15 @@ export default function ProjectsPage() {
       setIMake("");
       setIQty("1");
       setIPrice("");
+      if (res.purchaseRequestId && res.shortfallQty > 0) {
+        showToast(
+          `Added item to ${selectedProject.code}. Not available in store — redirected to Purchase team.`
+        );
+        router.push(
+          `/purchase-requests?project=${encodeURIComponent(selectedProject.code)}&focus=${encodeURIComponent(res.purchaseRequestId)}`
+        );
+        return;
+      }
       showToast(
         res.deducted > 0
           ? `Added item to ${selectedProject.code} and reduced ${num(res.deducted)} ${iUnit} from Item Master.`
@@ -427,6 +472,13 @@ export default function ProjectsPage() {
             >
               <Icon name="search" /> Open in BOM Matching
             </Link>
+            <Link
+              href={`/purchase-requests?project=${encodeURIComponent(selectedProject.code)}`}
+              className="btn secondary small"
+            >
+              <Icon name="cart" /> Purchase Requests
+              {projectPendingPurchaseCount > 0 ? ` (${projectPendingPurchaseCount})` : ""}
+            </Link>
             <button
               type="button"
               className="btn secondary small"
@@ -504,6 +556,7 @@ export default function ProjectsPage() {
                               : "Not Available";
                       const stColor =
                         stLabel === "Available" ? "green" : stLabel === "Partial Stock" ? "orange" : "red";
+                      const pr = purchaseByBomId.get(l.id);
 
                       return (
                         <tr key={l.id}>
@@ -526,22 +579,51 @@ export default function ProjectsPage() {
                           <td>{money(l.lineValue)}</td>
                           <td>
                             <span className={`pill ${stColor}`}>{stLabel}</span>
+                            {pr?.status === "Purchased" && (
+                              <div className="item-code" style={{ marginTop: 4 }}>
+                                Purchased: {money(pr.purchaseAmount ?? null)} ({pr.purchaseDate})
+                              </div>
+                            )}
+                            {pr?.status === "Pending Purchase" && (
+                              <div className="item-code" style={{ marginTop: 4 }}>
+                                Sent to Purchase
+                              </div>
+                            )}
                           </td>
                           <td>
-                            <button
-                              type="button"
-                              className="btn-icon-danger"
-                              onClick={() => {
-                                try {
-                                  deleteBomLine(l.id);
-                                  showToast("Project item removed.");
-                                } catch (err: any) {
-                                  showToast(err?.message || "Cannot delete item.");
-                                }
-                              }}
-                            >
-                              <Icon name="trash" /> Delete
-                            </button>
+                            <div className="actions" style={{ justifyContent: "flex-start" }}>
+                              {stLabel !== "Available" &&
+                                (pr ? (
+                                  <Link
+                                    href={`/purchase-requests?project=${encodeURIComponent(pr.project)}&focus=${encodeURIComponent(pr.id)}`}
+                                    className={`btn small${pr.status === "Purchased" ? " secondary" : ""}`}
+                                  >
+                                    <Icon name="cart" /> {pr.status === "Purchased" ? "View Purchase" : "Open Purchase"}
+                                  </Link>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="btn small"
+                                    onClick={() => handleSendToPurchase(l.id)}
+                                  >
+                                    <Icon name="cart" /> Send to Purchase
+                                  </button>
+                                ))}
+                              <button
+                                type="button"
+                                className="btn-icon-danger"
+                                onClick={() => {
+                                  try {
+                                    deleteBomLine(l.id);
+                                    showToast("Project item removed.");
+                                  } catch (err: any) {
+                                    showToast(err?.message || "Cannot delete item.");
+                                  }
+                                }}
+                              >
+                                <Icon name="trash" /> Delete
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -574,6 +656,7 @@ export default function ProjectsPage() {
                         : "Not Available";
                 const stColor =
                   stLabel === "Available" ? "green" : stLabel === "Partial Stock" ? "orange" : "red";
+                const pr = purchaseByBomId.get(l.id);
 
                 return (
                   <article className="bom-item-card" key={l.id}>
@@ -601,6 +684,14 @@ export default function ProjectsPage() {
                     </div>
                     <div className="bom-code-row">
                       <span className="bom-code-chip">{l.model || "No Item Code"}</span>
+                      {pr?.status === "Purchased" && (
+                        <span className="pill green">
+                          Purchased {money(pr.purchaseAmount ?? null)} · {pr.purchaseDate}
+                        </span>
+                      )}
+                      {pr?.status === "Pending Purchase" && (
+                        <span className="pill orange">Pending Purchase</span>
+                      )}
                     </div>
                     <div className="item-card-stats">
                       <div>
@@ -620,6 +711,27 @@ export default function ProjectsPage() {
                         <strong>{money(l.lineValue)}</strong>
                       </div>
                     </div>
+                    {stLabel !== "Available" && (
+                      <div className="bom-match-bar">
+                        <span>{pr ? pr.status : "Unavailable in store"}</span>
+                        {pr ? (
+                          <Link
+                            href={`/purchase-requests?project=${encodeURIComponent(pr.project)}&focus=${encodeURIComponent(pr.id)}`}
+                            className={`btn small${pr.status === "Purchased" ? " secondary" : ""}`}
+                          >
+                            <Icon name="cart" /> {pr.status === "Purchased" ? "View Purchase" : "Open Purchase"}
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn small"
+                            onClick={() => handleSendToPurchase(l.id)}
+                          >
+                            <Icon name="cart" /> Send to Purchase
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </article>
                 );
               })}
