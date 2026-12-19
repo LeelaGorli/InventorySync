@@ -18,7 +18,6 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Overview", icon: "grid", section: "Manage inventory" },
   { href: "/item-master", label: "Item Master", icon: "box" },
   { href: "/stock-control", label: "Stock Control", icon: "layers" },
-  { href: "/non-moving-stock", label: "Non-Moving Stock", icon: "clock" },
   { href: "/stores-operations", label: "Stores Operations", icon: "transfer" },
   { href: "/projects", label: "Projects", icon: "folder" },
   { href: "/bom-matching", label: "BOM Matching", icon: "file" },
@@ -60,7 +59,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pendingPurchaseCount = state.purchaseRequests.filter(
     pr => pr.status === "Pending Purchase"
   ).length;
-  const nonMovingCount = state.nonMovingItems.length;
 
   const currentNav = NAV_ITEMS.find(n => n.href === pathname) || NAV_ITEMS[0];
 
@@ -164,9 +162,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   )}
                   {item.href === "/purchase-requests" && pendingPurchaseCount > 0 && (
                     <span className="nav-count">{pendingPurchaseCount}</span>
-                  )}
-                  {item.href === "/non-moving-stock" && nonMovingCount > 0 && (
-                    <span className="nav-count">{nonMovingCount}</span>
                   )}
                 </Link>
               </React.Fragment>

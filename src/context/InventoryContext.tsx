@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { SEED_NON_MOVING_ITEMS } from "@/data/deadStockData";
 import {
   ALL_PERMISSIONS,
   demoForecasts,
@@ -102,7 +103,7 @@ function createInitialState(): InventoryState {
     forecasts: demoForecasts(),
     requests: [],
     purchaseRequests: [],
-    nonMovingItems: [],
+    nonMovingItems: JSON.parse(JSON.stringify(SEED_NON_MOVING_ITEMS)),
     ledger: [],
     exampleStockLimitsVersion: 1
   };
@@ -163,7 +164,10 @@ function loadStateFromStorage(): InventoryState {
       intakes: Array.isArray(parsed.intakes) ? parsed.intakes : [],
       forecasts: Array.isArray(parsed.forecasts) ? parsed.forecasts : demoForecasts(),
       purchaseRequests: Array.isArray(parsed.purchaseRequests) ? parsed.purchaseRequests : [],
-      nonMovingItems: Array.isArray(parsed.nonMovingItems) ? parsed.nonMovingItems : [],
+      nonMovingItems:
+        Array.isArray(parsed.nonMovingItems) && parsed.nonMovingItems.length > 0
+          ? parsed.nonMovingItems
+          : base.nonMovingItems,
       projects: Array.isArray(parsed.projects) && parsed.projects.length ? parsed.projects : base.projects,
       roles,
       users,

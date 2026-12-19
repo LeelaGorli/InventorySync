@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Icon } from "@/components/Icons";
 import { ItemFormModal } from "@/components/ItemFormModal";
@@ -18,22 +18,26 @@ import {
   itemStatus,
   money,
   num,
-  pendingFor,
   stockPlan
 } from "@/lib/format";
+import { parseNonMovingStock, readCSVSheets, readXlsx } from "@/lib/xlsxParser";
 import type { InventoryItem } from "@/types/inventory";
 
 function StockControlContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { state, forecastHorizon, applyDemoLimits, showToast } = useInventory();
+  const { state, forecastHorizon, applyDemoLimits, importNonMovingItems, showToast } = useInventory();
 
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState("");
   const [storeFilter, setStoreFilter] = useState("All stores");
+  const [rackFilter, setRackFilter] = useState("All racks");
   const [statusFilter, setStatusFilter] = useState("All statuses");
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
   const [editItem, setEditItem] = useState<InventoryItem | null>(null);
   const [demoLimitsOpen, setDemoLimitsOpen] = useState(false);
+
+  const isDeadStockView = statusFilter === "Dead stock (180+d)";
 
   useEffect(() => {
     const f = searchParams.get("filter");
@@ -44,7 +48,54 @@ function StockControlContent() {
   const reusableLabel =
     num(t.reusablePcs) + " pcs" + (t.reusableMetres > 0 ? " + " + num(t.reusableMetres) + " m" : "");
 
+  const deadStockTotalValue = useMemo(
+    () => state.nonMovingItems.reduce((sum, x) => sum + (x.stockOnHand || 0) * (x.price || 0), 0),
+    [state.nonMovingItems]
+  );
+
+  const rackOptions = useMemo(
+    () => [...new Set(state.nonMovingItems.map(x => x.rackGroup).filter(Boolean))].sort(),
+    [state.nonMovingItems]
+  );
+
+  const filteredDeadStock = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return state.nonMovingItems.filter(x => {
+      if (rackFilter !== "All racks" && x.rackGroup !== rackFilter) return false;
+      if (
+        q &&
+        ![x.sNo, x.description, x.itemCode, x.nonMovingFrom, x.rackGroup, x.rack].some(v =>
+          String(v || "").toLowerCase().includes(q)
+        )
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [state.nonMovingItems, query, rackFilter]);
+
+  const handleDeadStockUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const sheets = /\.csv$/i.test(file.name)
+        ? readCSVSheets(await file.text(), "Dead Stock")
+        : /\.xlsx$/i.test(file.name)
+          ? await readXlsx(file)
+          : null;
+      if (!sheets) throw Error("Upload a valid .xlsx or .csv file.");
+      const parsed = parseNonMovingStock(sheets, file.name);
+      const count = importNonMovingItems(parsed.records, true);
+      setStatusFilter("Dead stock (180+d)");
+      showToast(`Loaded ${num(count)} dead stock items from ${file.name}.`);
+    } catch (err: any) {
+      showToast(err?.message || "Could not read Excel file.");
+    }
+  };
+
   const filtered = useMemo(() => {
+    if (isDeadStockView) return [];
     return state.items.filter(i => {
       if (storeFilter !== "All stores" && i.store !== storeFilter) return false;
       if (statusFilter !== "All statuses") {
@@ -52,16 +103,6 @@ function StockControlContent() {
           if (!dup(i, state.items) && !["Review required", "Damaged"].includes(i.condition)) return false;
         } else if (statusFilter === "Ageing > 90d") {
           if (i.sourceType !== "Actual stock" || i.qty <= 0 || itemAgeDays(i, state.ledger) <= 90) return false;
-        } else if (statusFilter === "Dead stock (180+d)") {
-          if (
-            i.sourceType !== "Actual stock" ||
-            i.qty <= 0 ||
-            itemAgeDays(i, state.ledger) < 180 ||
-            i.allocated > 0 ||
-            pendingFor(i, state.requests) > 0
-          ) {
-            return false;
-          }
         } else if (statusFilter === "Reusable") {
           if (i.sourceType !== "Actual stock" || freeQty(i, state.items, state.requests) <= 0) return false;
         } else if (statusFilter === "Reorder") {
@@ -85,13 +126,32 @@ function StockControlContent() {
       }
       return true;
     });
-  }, [state, storeFilter, statusFilter, query, forecastHorizon]);
+  }, [state, storeFilter, statusFilter, query, forecastHorizon, isDeadStockView]);
 
   const toggleKpiFilter = (key: string) => {
     setStatusFilter(prev => (prev === key && key !== "All statuses" ? "All statuses" : key));
   };
 
   const handleExport = () => {
+    if (isDeadStockView) {
+      exportCsv(
+        "InventorySync_Dead_Stock.csv",
+        ["S.no", "Description", "Item Code/MLFB", "Stock On Hand", "Price", "Non-moving from", "RACK", "Rack", "Open Qty"],
+        filteredDeadStock.map(x => [
+          x.sNo,
+          x.description,
+          x.itemCode,
+          x.stockOnHand,
+          x.price,
+          x.nonMovingFrom,
+          x.rackGroup,
+          x.rack,
+          x.openQty
+        ])
+      );
+      showToast("Dead Stock CSV exported.");
+      return;
+    }
     exportCsv(
       "InventorySync_Stock_Control.csv",
       [
@@ -221,8 +281,8 @@ function StockControlContent() {
         />
         <MetricCard
           label="Dead Stock"
-          value={compact(t.deadStockValue)}
-          caption="No movement for 180+ days"
+          value={compact(deadStockTotalValue)}
+          caption={`${num(state.nonMovingItems.length)} non-moving items`}
           icon="boxX"
           color="neutral"
           active={statusFilter === "Dead stock (180+d)"}
@@ -265,10 +325,32 @@ function StockControlContent() {
       <section className="panel table-panel">
         <div className="panel-head">
           <div>
-            <h2>Stock levels & safety limits</h2>
-            <p>Compare on-hand quantities, allocations, future demand min/max and reusable surplus.</p>
+            <h2>{isDeadStockView ? "Dead Stock items (from Excel)" : "Stock levels & safety limits"}</h2>
+            <p>
+              {isDeadStockView
+                ? "Uploaded non-moving inventory records with Item Code/MLFB, ageing duration, price, and rack location."
+                : "Compare on-hand quantities, allocations, future demand min/max and reusable surplus."}
+            </p>
           </div>
           <div className="actions">
+            {isDeadStockView && (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".xlsx,.csv"
+                  style={{ display: "none" }}
+                  onChange={handleDeadStockUpload}
+                />
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Icon name="upload" /> Upload Excel
+                </button>
+              </>
+            )}
             {statusFilter !== "All statuses" && (
               <button
                 type="button"
@@ -288,19 +370,34 @@ function StockControlContent() {
           <label className="search">
             <Icon name="search" />
             <input
-              placeholder="Search item, Item Code or description"
+              placeholder={
+                isDeadStockView
+                  ? "Search description, Item Code/MLFB, rack, non-moving from..."
+                  : "Search item, Item Code or description"
+              }
               aria-label="Search item"
               value={query}
               onChange={e => setQuery(e.target.value)}
             />
           </label>
-          <select aria-label="Store" value={storeFilter} onChange={e => setStoreFilter(e.target.value)}>
-            {["All stores", ...STORES].map(s => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
+          {isDeadStockView ? (
+            <select aria-label="Rack" value={rackFilter} onChange={e => setRackFilter(e.target.value)}>
+              <option value="All racks">All racks</option>
+              {rackOptions.map(rk => (
+                <option key={rk} value={rk}>
+                  {rk}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <select aria-label="Store" value={storeFilter} onChange={e => setStoreFilter(e.target.value)}>
+              {["All stores", ...STORES].map(s => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          )}
           <select aria-label="Status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
             {[
               "All statuses",
@@ -337,7 +434,92 @@ function StockControlContent() {
           </div>
         </div>
 
-        {viewMode === "table" ? (
+        {isDeadStockView ? (
+          viewMode === "table" ? (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>S.no</th>
+                    <th>Description</th>
+                    <th>Item Code/MLFB</th>
+                    <th>Stock On Hand</th>
+                    <th>Price</th>
+                    <th>Non-moving from</th>
+                    <th>RACK</th>
+                    <th>Rack</th>
+                    <th>Open Qty</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredDeadStock.length ? (
+                    filteredDeadStock.map(x => (
+                      <tr key={x.id}>
+                        <td>{x.sNo}</td>
+                        <td>
+                          <div className="item-name">{x.description || "—"}</div>
+                        </td>
+                        <td className="mono">{x.itemCode || "—"}</td>
+                        <td>
+                          <strong>{x.rackGroup === "#N/A" ? "#N/A" : num(x.stockOnHand)}</strong>
+                        </td>
+                        <td>{x.rackGroup === "#N/A" ? "#N/A" : money(x.price)}</td>
+                        <td>
+                          <span className="pill orange">{x.nonMovingFrom || "—"}</span>
+                        </td>
+                        <td>{x.rackGroup || "—"}</td>
+                        <td>{x.rack || "—"}</td>
+                        <td>{x.openQty > 0 ? num(x.openQty) : "—"}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={9} className="empty">
+                        No matching dead stock records.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ) : filteredDeadStock.length ? (
+            <div className="cards-grid">
+              {filteredDeadStock.map(x => (
+                <article className="item-card" key={x.id}>
+                  <div className="item-card-top">
+                    <span className="item-card-id">S.no {x.sNo}</span>
+                    <span className="pill orange">{x.nonMovingFrom || "Non-moving"}</span>
+                  </div>
+                  <h3 style={{ fontSize: 13 }}>{x.description}</h3>
+                  <div className="bom-code-row">
+                    <span className="bom-code-chip">{x.itemCode || "—"}</span>
+                    <span className="pill gray">
+                      {x.rackGroup || "—"} {x.rack ? `/ ${x.rack}` : ""}
+                    </span>
+                  </div>
+                  <div className="item-card-stats">
+                    <div>
+                      <small>Stock On Hand</small>
+                      <strong>{x.rackGroup === "#N/A" ? "#N/A" : num(x.stockOnHand)}</strong>
+                    </div>
+                    <div>
+                      <small>Price</small>
+                      <strong>{x.rackGroup === "#N/A" ? "#N/A" : money(x.price)}</strong>
+                    </div>
+                    <div>
+                      <small>Open Qty</small>
+                      <strong>{x.openQty > 0 ? num(x.openQty) : "—"}</strong>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="empty">
+              <h3>No matching dead stock records</h3>
+            </div>
+          )
+        ) : viewMode === "table" ? (
           <div className="table-wrap">
             <table>
               <thead>
@@ -500,7 +682,9 @@ function StockControlContent() {
 
         <div className="panel-foot">
           <span>
-            {filtered.length} of {state.items.length} item records
+            {isDeadStockView
+              ? `${filteredDeadStock.length} of ${state.nonMovingItems.length} dead stock records`
+              : `${filtered.length} of ${state.items.length} item records`}
           </span>
         </div>
       </section>

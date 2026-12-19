@@ -1237,7 +1237,6 @@ export const ALL_PERMISSIONS = [
   "Overview",
   "Item Master",
   "Stock Control",
-  "Non-Moving Stock",
   "Stores Operations",
   "Projects",
   "BOM Matching",
